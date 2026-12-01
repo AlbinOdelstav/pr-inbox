@@ -22,6 +22,7 @@ It runs on your own machine: a Node server on `127.0.0.1:4477` talks to GitHub t
 ## Buttons
 
 - **Review** starts a Claude Code session for one PR, or opens the session you already have for it.
+- **Mark tests viewed** (the eye, on review requests and pending reviews) ticks "Viewed" in Files changed for every test file in the PR, so what is left unticked is the code to read. Viewed is your own state on GitHub; nobody else sees it, and you can untick a file there. Test files are matched by path, see `testFilePatterns`.
 - **New N** reviews every PR without a session in parallel, one session each (drafts and queued PRs are left out).
 - **Re-check / Re-check all** looks only at what changed since your last review and approves when nothing is blocking. Re-check all sends the prompt to the session that did the first review when there is one.
 - **Address / Fix CI** (My PRs) runs `/address-pr-comments` or looks into a failing build.
@@ -70,6 +71,7 @@ To install the draft skill, copy `skills/review-pr-draft` into `%USERPROFILE%\.c
 | `benchmarkTeam` | off | `org/team-slug` to compare your stats with, refreshed once a day |
 | `cloneRoots` | `C:\`, home, `~\source\repos`, `~\repos` | Folders searched for local clones |
 | `appId` | `PrInbox.Widget` | Windows taskbar identity of the widget |
+| `testFilePatterns` | common test folders and file names (`tests/`, `__tests__/`, `*.Tests/`, `*.test.ts`, `*.spec.js`, `*Tests.cs`, `*_test.go`, `*.snap` …) | Regular expressions, matched case-insensitively against each file path, that decide what **Mark tests viewed** ticks. Setting it replaces the defaults |
 | `extensions` | none | Extra tabs from your own local tools, see below |
 
 ### Extensions

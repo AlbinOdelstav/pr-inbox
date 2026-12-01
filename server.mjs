@@ -433,6 +433,41 @@ async function submitPending(repo, number, event) {
     return { state: review.state, url: review.url };
 }
 
+const DEFAULT_TEST_PATTERNS = [
+    '(^|/)([^/]*\\.)?(Integration)?Tests?(\\.[^/]*)?/',
+    '(^|/)(__tests__|__snapshots__|__mocks__|_test|tests?|spec)/',
+    '\\.(test|spec)\\.[cm]?[jt]sx?$',
+    '_test\\.(go|py)$',
+    '(^|/)test_[^/]*\\.py$',
+    '\\.snap$',
+    'Tests?\\.(cs|java|kt|swift)$',
+];
+const TEST_FILE_RE = new RegExp((CONFIG.testFilePatterns ?? DEFAULT_TEST_PATTERNS).join('|'), 'i');
+
+async function markTestFilesViewed(repo, number) {
+    const [owner, name] = repo.split('/');
+    const out = await gh(['api', 'graphql', '--paginate',
+        '-f', 'query=query($owner: String!, $name: String!, $number: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { id files(first: 100, after: $endCursor) { nodes { path viewerViewedState } pageInfo { hasNextPage endCursor } } } } }',
+        '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `number=${number}`,
+        '--jq', '.data.repository.pullRequest | .id as $id | .files.nodes[] | [$id, .path, .viewerViewedState] | @tsv']);
+    const files = out.split('\n').filter(Boolean).map((line) => {
+        const [id, file, state] = line.split('\t');
+        return { id, path: file, state };
+    });
+    const tests = files.filter((f) => TEST_FILE_RE.test(f.path));
+    const toMark = tests.filter((f) => f.state !== 'VIEWED');
+    for (let i = 0; i < toMark.length; i += 50) {
+        const batch = toMark.slice(i, i + 50);
+        const vars = batch.map((_, j) => `$p${j}: String!`).join(', ');
+        const fields = batch.map((_, j) => `m${j}: markFileAsViewed(input: { pullRequestId: $pr, path: $p${j} }) { clientMutationId }`).join(' ');
+        await gh(['api', 'graphql', '--silent',
+            '-f', `query=mutation($pr: ID!, ${vars}) { ${fields} }`,
+            '-f', `pr=${files[0].id}`,
+            ...batch.flatMap((f, j) => ['-f', `p${j}=${f.path}`])]);
+    }
+    return { files: files.length, tests: tests.length, marked: toMark.length };
+}
+
 function rereviewInfo(pr) {
     const reviews = pr.myReviews.nodes.filter((r) => r.state !== 'PENDING' && r.submittedAt);
     if (!reviews.length) return null;
@@ -1359,6 +1394,14 @@ const server = http.createServer(async (req, res) => {
                 return send(res, 400, { error: 'Invalid repo or PR number' });
             }
             return send(res, 200, await submitPending(repo, number, event));
+        }
+
+        if (req.method === 'POST' && url.pathname === '/api/review/mark-tests-viewed') {
+            const { repo, number } = await readJson(req);
+            if (!Number.isInteger(number) || number <= 0 || !/^[\w.-]+\/[\w.-]+$/.test(repo ?? '')) {
+                return send(res, 400, { error: 'Invalid repo or PR number' });
+            }
+            return send(res, 200, await markTestFilesViewed(repo, number));
         }
 
         if (req.method === 'POST' && url.pathname === '/api/review/auto') {
